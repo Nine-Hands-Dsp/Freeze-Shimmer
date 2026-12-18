@@ -1,0 +1,12 @@
+Freeze Shimmer - compilation locale (Windows x64)
+
+Prerequis (une seule fois) :
+  - Visual Studio 2022 (ou Build Tools) avec la charge de travail "Developpement Desktop en C++"
+  - CMake (cmake.org), ajoute au PATH
+
+Compiler : double-clic sur Compile-Windows.bat
+  -> JUCE 8.0.15 est deja fourni dans le dossier JUCE (aucun telechargement)
+  -> resultat : dist\Freeze Shimmer.vst3
+
+Installer : copier "Freeze Shimmer.vst3" dans le dossier VST3 de Reaper, puis rescan.
+Pour NineHands Compilateur : pointer vers ce dossier (il contient CMakeLists.txt).
