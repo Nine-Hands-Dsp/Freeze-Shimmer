@@ -5,7 +5,7 @@ if(APPLE)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "macOS minimum")
 endif()
 
-project(FreezeShimmer VERSION 1.6.1 LANGUAGES C CXX)
+project(FreezeShimmer VERSION 1.6.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -32,7 +32,7 @@ else()
 endif()
 
 juce_add_plugin(FreezeShimmer
-  COMPANY_NAME               "NINE HANDS | DSP"
+  COMPANY_NAME               "Nine Hands DSP"
   BUNDLE_ID                  com.studiowiga.freezeshimmer
   PRODUCT_NAME               "Freeze Shimmer"
   PLUGIN_MANUFACTURER_CODE   Wiga
