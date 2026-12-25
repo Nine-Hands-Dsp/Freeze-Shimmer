@@ -1,5 +1,9 @@
 # FreezeShimmer - historique des modifications
 
+## 1.8.1 (25 déc. 2026)
+- Freeze : un appui juste après l'attaque d'une note donne maintenant un son figé au bon niveau (avant, il était de 10 à 60 dB trop faible quand on appuyait moins de 80 ms après l'attaque). La capture attend au plus 85 ms que la note soit installée.
+- Freeze : les sons riches en harmoniques sont mieux tenus, avec moins de variation de niveau et un rendu plus stable dans la durée.
+
 ## 1.8.0 (25 déc. 2026)
 - Shimmer : l'octave supérieure garde un niveau régulier sur les notes tenues (plus de creux ni de « tremblement » jusqu'à 10 dB), avec une hauteur exacte, et elle ressort plus nettement avec VOICE (+3 dB).
 - Shimmer : VOICE, TIME et le niveau des cordes sont lissés, plus de craquement en automation.

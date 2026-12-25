@@ -55,6 +55,8 @@ public:
                 v.mag[c].assign ((size_t) bins, 0.0f);
                 v.adv[c].assign ((size_t) bins, 0.0f);
                 v.phase[c].assign ((size_t) bins, 0.0f);
+                v.rel[c].assign ((size_t) bins, 0.0f);
+                v.lock[c].assign ((size_t) bins, 0);
             }
         winEnergy = 0.0f;
         for (int i = 0; i < N; ++i) winEnergy += win[(size_t) i] * win[(size_t) i];
@@ -76,7 +78,7 @@ public:
         histIdx = 0; levelPrev = levelNext = 1.0f;
         writePos = 0; outPos = 0; hopCount = 0; captureCounter = 0; ageCounter = 0;
         frozenFlag = false; autoCountdown = -1; autoEnv = 0; autoSlow = 0; sinceAuto = 1 << 30;
-        momentHeld = false; holding = false; holdVoice = -1; lastCaptured = -1; refreshCountdown = 0;
+        momentHeld = false; holding = false; holdVoice = -1; lastCaptured = -1; refreshCountdown = 0; pendingCapture = -1; pendingHold = false;
     }
 
     void setParams (const FreezeParams& np)
@@ -88,6 +90,8 @@ public:
     // --- commandes (thread audio) ---
     void capture()
     {
+        const int d = attackDelay();
+        if (d > 0) { pendingCapture = d; pendingHold = false; return; }
         doCapture (std::min (0.12f, speedTime()));
     }
     // LATCH : footswitch MAINTENU = le moteur fige ce qu'il entend (capture rafraîchie en continu) ;
@@ -97,14 +101,16 @@ public:
         holding = true;
         holdVoice = -1;
         refreshCountdown = 0;
+        const int d = attackDelay();
+        if (d > 0) { pendingCapture = d; pendingHold = true; refreshCountdown = d + (int) (sr * 0.16); return; }
         holdCapture (std::min (0.12f, speedTime()));
     }
-    void holdRelease() { holding = false; holdVoice = -1; }
+    void holdRelease() { holding = false; holdVoice = -1; }   // une capture différée reste programmée
     void momentPress()  { momentHeld = true;  holdPress(); }
     void momentRelease(){ momentHeld = false; releaseAll(); }
     void releaseAll()
     {
-        holding = false; holdVoice = -1;
+        holding = false; holdVoice = -1; pendingCapture = -1;
         for (auto& v : voices)
             if (v.used) { v.target = 0.0f; v.fadeTime = std::max (0.02f, std::min (speedTime(), 0.6f)); }
         autoCountdown = -1;
@@ -131,6 +137,12 @@ public:
             inRing[1][(size_t) writePos] = inR[i];
             writePos = (writePos + 1) % ringSize;
 
+            if (pendingCapture > 0 && --pendingCapture == 0)
+            {
+                pendingCapture = -1;
+                if (pendingHold) holdCapture (std::min (0.12f, speedTime()));
+                else doCapture (std::min (0.12f, speedTime()));
+            }
             if (holding && --refreshCountdown <= 0)
             {
                 refreshCountdown = (int) (sr * 0.16);
@@ -158,7 +170,8 @@ public:
 private:
     struct Voice
     {
-        std::vector<float> mag[2], adv[2], phase[2];
+        std::vector<float> mag[2], adv[2], phase[2], rel[2];
+        std::vector<int> lock[2];   // raie dont dépend chaque bin (lui-même s'il est une raie)
         float gain = 0.0f, target = 0.0f;
         float eg = 0.0f;      // gain effectif (fondu à puissance constante)
         float rms2 = 0.0f;    // puissance moyenne (par échantillon) du son à l'instant de la capture
@@ -223,6 +236,7 @@ private:
                 v.adv[c][(size_t) k] = std::arg (prod);
                 v.phase[c][(size_t) k] = std::arg (b);
             }
+            buildLocks (v, c);
         }
         // niveau du son figé = niveau du son à l'instant de la capture (moyenne des 2 trames, 2 canaux, fenêtre de Hann)
         v.rms2 = energy / (4.0f * winEnergy);
@@ -257,6 +271,71 @@ private:
             voices[(size_t) oi].target = 0.0f;
             voices[(size_t) oi].fadeTime = std::max (0.02f, glissTime());
         }
+    }
+
+
+    // repère les raies (maxima locaux) de la capture et rattache chaque bin à la raie la plus proche
+    // (frontière = bin le plus faible entre deux raies) ; rel = écart de phase d'origine entre le bin et sa raie
+    void buildLocks (Voice& v, int c)
+    {
+        auto& mag = v.mag[c]; auto& lock = v.lock[c];
+        float mx = 0.0f; for (int k = 0; k < bins; ++k) mx = std::max (mx, mag[(size_t) k]);
+        peaks.clear();
+        const float thr = mx * 0.003f;
+        for (int k = 2; k < bins - 2; ++k)
+        {
+            const float m = mag[(size_t) k];
+            if (m > thr && m >= mag[(size_t) k - 1] && m > mag[(size_t) k + 1] && m >= mag[(size_t) k - 2] && m > mag[(size_t) k + 2])
+                peaks.push_back (k);
+        }
+        if (peaks.empty()) { for (int k = 0; k < bins; ++k) { lock[(size_t) k] = k; v.rel[c][(size_t) k] = 0.0f; } return; }
+        size_t pi = 0; int k = 0;
+        for (; k <= peaks[0]; ++k) lock[(size_t) k] = peaks[0];
+        for (pi = 0; pi + 1 < peaks.size(); ++pi)
+        {
+            int lo = peaks[pi], hi = peaks[pi + 1], cut = lo;
+            float best = 1.0e30f;
+            for (int j = lo; j <= hi; ++j) if (mag[(size_t) j] < best) { best = mag[(size_t) j]; cut = j; }
+            for (; k <= cut; ++k) lock[(size_t) k] = lo;
+            for (; k <= hi; ++k) lock[(size_t) k] = hi;
+        }
+        for (; k < bins; ++k) lock[(size_t) k] = peaks.back();
+        for (int j = 0; j < bins; ++j)
+        {
+            const int pk = lock[(size_t) j];
+            float d = v.phase[c][(size_t) j] - v.phase[c][(size_t) pk];
+            d -= kTwoPi * std::floor (d / kTwoPi + 0.5f);
+            v.rel[c][(size_t) j] = d;
+        }
+    }
+
+
+    // Appui juste après l'attaque d'une note : la fenêtre d'analyse contient encore du silence (ou de l'attaque seule),
+    // le son figé serait bien trop faible. On attend que la note remplisse la fenêtre (au plus ~80 ms).
+    int attackDelay() const
+    {
+        const int seg = 512, nSeg = N / seg;            // N = 4096 -> 8 segments
+        float e[16] = {};
+        for (int s = 0; s < nSeg && s < 16; ++s)
+        {
+            double acc = 0.0;
+            const int base = ((writePos - N + s * seg) % ringSize + ringSize) % ringSize;
+            for (int i = 0; i < seg; ++i)
+            {
+                const int idx = (base + i) % ringSize;
+                acc += (double) inRing[0][(size_t) idx] * inRing[0][(size_t) idx] + (double) inRing[1][(size_t) idx] * inRing[1][(size_t) idx];
+            }
+            e[s] = (float) (acc / (2.0 * seg));
+        }
+        const float newest = 0.5f * (e[nSeg - 1] + e[nSeg - 2]);
+        if (newest < 1.0e-7f) return 0;
+        // 1er segment dont l'énergie dépasse 12 % de celle du plus récent = début de la note
+        int onset = 0;
+        while (onset < nSeg - 2 && e[onset] < 0.12f * newest) ++onset;
+        if (onset == 0) return 0;                       // la note remplit déjà la fenêtre
+        const int age = (nSeg - onset) * seg;           // échantillons depuis l'attaque
+        const int need = N - age;                       // temps pour que la note remplisse la fenêtre
+        return std::min (need, (int) (sr * 0.085));
     }
 
     void holdCapture (float fade)
@@ -302,11 +381,20 @@ private:
                 any = true;
                 // vérifie qu'on accumule dans le domaine fréquentiel : un seul IFFT pour toutes les voix
                 const float g = v.eg * norm;
+                // 1) les raies avancent à leur fréquence mesurée
                 for (int k = 0; k < bins; ++k)
                 {
+                    if (v.lock[c][(size_t) k] != k) continue;
                     float ph = v.phase[c][(size_t) k] + v.adv[c][(size_t) k] + 0.02f * rng[c].bi();
                     if (ph > kPi) ph -= kTwoPi; else if (ph < -kPi) ph += kTwoPi;
                     v.phase[c][(size_t) k] = ph;
+                }
+                // 2) les bins voisins gardent leur décalage de phase d'origine par rapport à leur raie
+                //    (verrouillage de phase : la forme d'onde de chaque partiel reste celle de la capture)
+                for (int k = 0; k < bins; ++k)
+                {
+                    const int pk = v.lock[c][(size_t) k];
+                    float ph = pk == k ? v.phase[c][(size_t) k] : v.phase[c][(size_t) pk] + v.rel[c][(size_t) k];
                     const float m = v.mag[c][(size_t) k] * g;
                     work[(size_t) k] += std::complex<float> (m * std::cos (ph), m * std::sin (ph));
                 }
@@ -351,11 +439,13 @@ private:
     std::vector<float> win, inRing[2], outRing[2];
     std::vector<std::complex<float>> work, tmpA, tmpB;
     std::array<Voice, kVoices> voices;
+    std::vector<int> peaks;
     FreezeParams p;
     int writePos = 0, outPos = 0, hopCount = 0;
     uint32_t captureCounter = 0, ageCounter = 0;
     bool frozenFlag = false, momentHeld = false, autoArmed = true, holding = false;
-    int holdVoice = -1, lastCaptured = -1, refreshCountdown = 0;
+    int holdVoice = -1, lastCaptured = -1, refreshCountdown = 0, pendingCapture = -1;
+    bool pendingHold = false;
     int autoCountdown = -1, sinceAuto = 1 << 30;
     float autoEnv = 0, autoSlow = 0, synthGain = 1.0f;
     float lastFrameEnergy = 0.0f, winEnergy = 1.0f;

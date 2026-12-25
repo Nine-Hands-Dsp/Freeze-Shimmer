@@ -276,6 +276,33 @@ int main (int argc, char** argv)
         printf ("  octave : variation d'amplitude maximale %.1f dB\n", worst);
         check (worst < 4.0f, "octave : amplitude stable sur une note tenue (< 4 dB de variation)");
     }
+
+    // ---------- 6. FREEZE : appui juste après l'attaque d'une note (la capture attend que la note remplisse la fenêtre) ----------
+    {
+        for (int hold = 0; hold < 2; ++hold)
+            for (double onsetMs : { 150.0, 40.0, 15.0 })
+            {
+                fs::FreezeEngine e; e.prepare ((double) sr);
+                fs::FreezeParams p; p.mode = fs::FreezeMode::latch; p.layer = 0.0f; e.setParams (p);
+                std::vector<float> in (512), o1 (512), o2 (512), out;
+                const size_t press = (size_t) sr, onset = press - (size_t) (sr * onsetMs / 1000.0);
+                size_t t = 0; bool pressed = false;
+                for (int blk = 0; blk < sr * 4 / 512; ++blk)
+                {
+                    for (int i = 0; i < 512; ++i, ++t)
+                        in[(size_t) i] = (t >= onset && t < press + (size_t) sr / 2)
+                            ? 0.3f * std::sin (fs::kTwoPi * 330.0f * (float) t / (float) sr) + 0.15f * std::sin (fs::kTwoPi * 660.0f * (float) t / (float) sr) : 0.0f;
+                    if (! pressed && t >= press) { if (hold) e.holdPress(); else e.capture(); pressed = true; }
+                    if (hold && t >= press + (size_t) (sr * 0.6)) e.holdRelease();
+                    e.process (in.data(), in.data(), o1.data(), o2.data(), 512);
+                    out.insert (out.end(), o1.begin(), o1.end());
+                }
+                const float ref = std::sqrt ((0.3f * 0.3f + 0.15f * 0.15f) / 2.0f);
+                const float dB = 20.0f * std::log10 (rms (out, (size_t) (2 * sr), (size_t) (3 * sr)) / ref);
+                printf ("  attaque %3.0f ms avant l'appui (%s) : figé %+.1f dB\n", onsetMs, hold ? "maintien" : "appui", dB);
+                check (std::abs (dB) < 2.0f, "freeze après une attaque récente : niveau du son tenu conservé (+-2 dB)");
+            }
+    }
     printf (fails ? "\n%d ECHEC(S)\n" : "\nTOUT EST OK\n", fails);
     return fails ? 1 : 0;
 }
