@@ -1,7 +1,5 @@
 #include "PluginEditor.h"
 #include "BinaryData.h"
-#include "WigaWindowSize.h"
-#include "NineHandsUserPresets.h"
 
 using namespace juce;
 
@@ -270,7 +268,8 @@ FreezeShimmerEditor::FreezeShimmerEditor (FreezeShimmerProcessor& p)
     const int h0 = sizeHeight (NineHandsWindow::openIndex (JucePlugin_Name, proc.uiSizeIdx.load(), numSizes));   // taille du projet, sinon taille par defaut
     setSize (roundToInt ((double) h0 * aspect), h0);
     rebuildCaches();
-    lastPresetSeen = proc.presetIndex.load();
+    lastPresetCounter = proc.presetCounter.load();
+    lastPresetText = presetLine();
     startTimerHz (30);
 }
 
@@ -305,20 +304,17 @@ void FreezeShimmerEditor::setBool (const char* id, bool v)
     }
 }
 
-void FreezeShimmerEditor::loadPreset (int index)
-{
-    suppressUntil = Time::getMillisecondCounterHiRes() + 400.0;
-    statusUntil = 0.0;
-    proc.applyPreset (index);
-    lastPresetSeen = proc.presetIndex.load();
-    lastIndex.store (104);
-    lastValue.store ((float) lastPresetSeen);
-    lastFromMidi.store (false);
-}
+void FreezeShimmerEditor::loadPreset (int index) { proc.applyPreset (index); }      // la fenêtre suit presetCounter
 
+// presets d'usine, puis ceux du dossier
 void FreezeShimmerEditor::stepPreset (int delta)
 {
-    loadPreset ((proc.presetIndex.load() + delta + fsp::kNumPresets) % fsp::kNumPresets);
+    userPresets.step (delta, proc.currentPreset.load(), fsp::kNumPresets, [this] (int i) { loadPreset (i); });
+}
+
+String FreezeShimmerEditor::presetLine() const
+{
+    return proc.presets.line (proc.currentPreset.load(), fsp::kNumPresets, [] (int i) { return niceName (fsp::kPresets[i].name); });
 }
 
 int FreezeShimmerEditor::sizeHeight (int idx)
@@ -377,6 +373,8 @@ void FreezeShimmerEditor::flash (const String& s)
     flashText = s;
     flashUntil = Time::getMillisecondCounterHiRes() + 1800.0;
     statusUntil = jmax (statusUntil, flashUntil);
+    lastPresetCounter = proc.presetCounter.load();      // le message remplace le nom du preset chargé
+    changeSeen = changeCounter.load(); editSeen = editCounter.load();
 }
 
 //==============================================================================
@@ -389,11 +387,11 @@ void FreezeShimmerEditor::addSizeItems (PopupMenu& sizes)
     PopupMenu defSizes;
     for (int i = 0; i < numSizes; ++i)
     {
-        sizes.addItem (301 + i, String (names[i]) + (i == def ? "  (default)" : ""), true, std::abs (curH - sizeHeight (i)) <= 8);
+        sizes.addItem (301 + i, String (names[i]) + (i == def ? "  (Default)" : ""), true, std::abs (curH - sizeHeight (i)) <= 8);
         defSizes.addItem (320 + i, names[i], true, i == def);
     }
     sizes.addSeparator();
-    sizes.addSubMenu ("Default size (new windows)", defSizes);
+    sizes.addSubMenu ("Default Size", defSizes);
 }
 
 bool FreezeShimmerEditor::handleSizeResult (int r)
@@ -411,8 +409,8 @@ void FreezeShimmerEditor::addGlowItems (PopupMenu& m)
 {
     PopupMenu glow;
     for (int v : { 25, 50, 75, 100 })
-        glow.addItem (600 + v, "Glow " + String (v) + " %" + (v == 100 ? "  (default)" : ""), true, glowPct == v);
-    m.addSubMenu ("Glow (halo of the lights)", glow);
+        glow.addItem (600 + v, "Glow " + String (v) + " %" + (v == 100 ? "  (Default)" : ""), true, glowPct == v);
+    m.addSubMenu ("Glow (Halo Of The Lights)", glow);
 }
 
 bool FreezeShimmerEditor::handleGlowResult (int r)
@@ -435,7 +433,7 @@ String FreezeShimmerEditor::ccLabel (int i) const
 void FreezeShimmerEditor::addLearnSection (PopupMenu& m, const String& header, int a, int b, int ico)
 {
     const int lt = proc.learnTarget.load();
-    const String sub = b >= 0 ? String() : (proc.ccMap[a].load() >= 0 ? "MIDI: " + ccLabel (a) : String ("MIDI: not assigned"));
+    const String sub = b >= 0 ? String() : (proc.ccMap[a].load() >= 0 ? "MIDI: " + ccLabel (a) : String ("MIDI: Not Assigned"));
     NineHandsMenu::addHeader (m, menuLnf.f, ico, kAccent, header, sub);
     for (int i : { a, b })
     {
@@ -444,7 +442,7 @@ void FreezeShimmerEditor::addLearnSection (PopupMenu& m, const String& header, i
         m.addItem (1000 + i, "MIDI Learn: " + name + " (" + ccLabel (i) + ")", true, lt == i);
         m.addItem (1100 + i, "Clear MIDI: " + name, proc.ccMap[i].load() >= 0);
     }
-    if (lt >= 0) m.addItem (1200, "Cancel MIDI learn");
+    if (lt >= 0) m.addItem (1200, "Cancel MIDI Learn");
     m.addSeparator();
 }
 
@@ -455,8 +453,8 @@ void FreezeShimmerEditor::addMidiLearnSubMenu (PopupMenu& m)
     for (int i = 0; i < FreezeShimmerProcessor::kNumLearn; ++i)
         midi.addItem (1000 + i, "Learn: " + String (FreezeShimmerProcessor::learnDef (i).name) + " (" + ccLabel (i) + ")", true, lt == i);
     midi.addSeparator();
-    if (lt >= 0) midi.addItem (1200, "Cancel MIDI learn");
-    midi.addItem (1201, "Clear all MIDI assignments");
+    if (lt >= 0) midi.addItem (1200, "Cancel MIDI Learn");
+    midi.addItem (1201, "Clear All MIDI Assignments");
     m.addSubMenu ("MIDI Learn", midi);
 }
 
@@ -477,7 +475,7 @@ PopupMenu FreezeShimmerEditor::buildContextMenu (int learnIdx)
     PopupMenu m;
     m.setLookAndFeel (&menuLnf);
     const int lt = proc.learnTarget.load();
-    auto ccText = [this] (int i) { const int cc = proc.ccMap[i].load(); return cc >= 0 ? "CC " + String (cc) : String ("not assigned"); };
+    auto ccText = [this] (int i) { const int cc = proc.ccMap[i].load(); return cc >= 0 ? "CC " + String (cc) : String ("Not Assigned"); };
     if (learnIdx >= 0)
     {
         // menu d'une commande (tronc commun) : en-tete, MIDI Learn, Clear MIDI, Cancel MIDI learn
@@ -486,29 +484,29 @@ PopupMenu FreezeShimmerEditor::buildContextMenu (int learnIdx)
                    ::kAccent, name, "MIDI: " + ccText (learnIdx));
         m.addItem (1000 + learnIdx, "MIDI Learn: " + name, true, lt == learnIdx);
         m.addItem (1100 + learnIdx, "Clear MIDI: " + name, proc.ccMap[learnIdx].load() >= 0);
-        m.addItem (1200, "Cancel MIDI learn", lt >= 0);
+        m.addItem (1200, "Cancel MIDI Learn", lt >= 0);
         return m;
     }
 
     addHeader (m, menuLnf.f, icoPedal, ::kAccent, "Freeze Shimmer", "Reverb  v" + String (JucePlugin_VersionString));
     PopupMenu presets, scenes, modes;
     for (int i = 0; i < fsp::kNumPresets; ++i)
-        NineHandsMenu::addItem (presets, 200 + i, String (i + 1) + ". " + niceName (fsp::kPresets[i].name), icoDot, true, proc.presetIndex.load() == i && userSlot == 0);
-    m.addSubMenu ("Factory presets", presets);
-    NineHandsUserPresets::addMenus (m, "Freeze Shimmer", 400, 500, userSlot);
+        NineHandsMenu::addItem (presets, 200 + i, String (i + 1) + ". " + niceName (fsp::kPresets[i].name), icoDot, true, proc.currentPreset.load() == i);
+    m.addSubMenu ("Factory Presets", presets);
+    userPresets.add (m, proc.currentPreset.load());
     m.addSeparator();
     auto cap = [] (const String& n) { return n.substring (0, 1) + n.substring (1).toLowerCase(); };
     for (int i = 0; i < 3; ++i) scenes.addItem (1 + i, cap (fsp::kSceneNames[i]), true, choice ("scene") == i);
     for (int i = 0; i < 3; ++i) modes.addItem (11 + i, cap (fsp::kModeNames[i]), true, choice ("fmode") == i);
     PopupMenu settings;
     settings.addSectionHeader ("Mode");
-    settings.addSubMenu ("Freeze mode", modes);
-    settings.addSubMenu ("Scene (shimmer)", scenes);
+    settings.addSubMenu ("Freeze Mode", modes);
+    settings.addSubMenu ("Scene (Shimmer)", scenes);
     settings.addSeparator();
     settings.addSectionHeader ("navigation");
-    settings.addItem (21, "Knobs: page A (primary)", true, page() == 0);
-    settings.addItem (22, "Knobs: page B (secondary)", true, page() == 1);
-    settings.addItem (31, "Stop the freeze (or double-click footswitch)");
+    settings.addItem (21, "Knobs: Page A (Primary)", true, page() == 0);
+    settings.addItem (22, "Knobs: Page B (Secondary)", true, page() == 1);
+    settings.addItem (31, "Stop The Freeze (Or Double-Click Footswitch)");
     m.addSubMenu ("Settings", settings);
     m.addSeparator();
 
@@ -521,8 +519,8 @@ PopupMenu FreezeShimmerEditor::buildContextMenu (int learnIdx)
         NineHandsMenu::addItem (midi, 1000 + i, "Learn: " + label + " (" + ccText (i) + ")", i == 15 ? icoSwitch : icoMidi, true, lt == i);
     }
     midi.addSeparator();
-    midi.addItem (1200, "Cancel MIDI learn", lt >= 0);
-    midi.addItem (1201, "Clear all MIDI assignments");
+    midi.addItem (1200, "Cancel MIDI Learn", lt >= 0);
+    midi.addItem (1201, "Clear All MIDI Assignments");
     midi.addSeparator();
     NineHandsWindow::addMidiFootswitchMode (midi, ! proc.midiFsMomentary.load());
     m.addSubMenu ("MIDI", midi);
@@ -530,14 +528,14 @@ PopupMenu FreezeShimmerEditor::buildContextMenu (int learnIdx)
 
     const char* names[numSizes] = { "60 %", "75 %", "100 %" };
     const int heights[numSizes] = { sizeHeight (0), sizeHeight (1), sizeHeight (2) };
-    m.addSubMenu ("Plugin size", NineHandsWindow::sizeMenu (JucePlugin_Name, numSizes, names, heights, getHeight()));
-    m.addSubMenu ("Glow intensity", NineHandsWindow::glowMenu (glowPct));
+    m.addSubMenu ("Plugin Size", NineHandsWindow::sizeMenu (JucePlugin_Name, numSizes, names, heights, getHeight()));
+    m.addSubMenu ("Glow Intensity", NineHandsWindow::glowMenu (glowPct));
     return m;
 }
 
 void FreezeShimmerEditor::handleMenuResult (int r)
 {
-    if (r == 0 || r == 9001) return;
+    if (r == 0 || r == 9001 || userPresets.handle (r)) return;
     if (handleLearnResult (r) || handleGlowResult (r) || handleSizeResult (r)) return;
     if (r == NineHandsWindow::idLatch || r == NineHandsWindow::idMomentary) proc.midiFsMomentary = r == NineHandsWindow::idMomentary;
     else if (r >= 1 && r <= 3)   setChoice ("scene", r - 1);
@@ -546,9 +544,7 @@ void FreezeShimmerEditor::handleMenuResult (int r)
     else if (r == 22)            setPage (1);
     else if (r == 30)            setBool ("engage", ! getBool ("engage"));
     else if (r == 31)            proc.postCommand (FreezeShimmerProcessor::cmdRelease);
-    else if (r >= 200 && r < 200 + fsp::kNumPresets) { loadPreset (r - 200); userSlot = 0; }
-    else if (r > 400 && r < 410) { if (NineHandsUserPresets::load (proc, "Freeze Shimmer", r - 400)) { userSlot = r - 400; flash ("User " + String (userSlot)); } }
-    else if (r > 500 && r < 510) { if (NineHandsUserPresets::save (proc, "Freeze Shimmer", r - 500, { "midichan" })) { userSlot = r - 500; flash ("Saved  User " + String (userSlot)); } }
+    else if (r >= 200 && r < 200 + fsp::kNumPresets) loadPreset (r - 200);
 }
 
 void FreezeShimmerEditor::showMainMenu (int learnA, int learnB, const String& header)
@@ -571,8 +567,8 @@ void FreezeShimmerEditor::showKnob7Menu()
     // tronc commun, plus le choix TONE / RATE / GLISS propre a ce bouton
     auto m = buildContextMenu (knobParamIndex (6));
     m.addSeparator();
-    m.addItem (1, "TONE / RATE (follows the page)", true, ! knob7Gliss);
-    m.addItem (2, "GLISS (freeze)", true, knob7Gliss);
+    m.addItem (1, "TONE / RATE (Follows The Page)", true, ! knob7Gliss);
+    m.addItem (2, "GLISS (Freeze)", true, knob7Gliss);
     m.showMenuAsync (PopupMenu::Options().withMousePosition(),
         [safe = Component::SafePointer<FreezeShimmerEditor> (this)] (int r)
         {
@@ -586,15 +582,15 @@ void FreezeShimmerEditor::showKnob7Menu()
 void FreezeShimmerEditor::showPresetMenu()
 {
     PopupMenu m;
-    NineHandsMenu::addHeader (m, menuLnf.f, NineHandsMenu::icoPreset, kAccent, "Presets", niceName (fsp::kPresets[proc.presetIndex.load()].name));
-    for (int i = 0; i < fsp::kNumPresets; ++i)
-        m.addItem (200 + i, String (i + 1) + "  " + niceName (fsp::kPresets[i].name), true, proc.presetIndex.load() == i);
     m.setLookAndFeel (&menuLnf);
-    m.showMenuAsync (PopupMenu::Options().withMousePosition(),
-        [safe = Component::SafePointer<FreezeShimmerEditor> (this)] (int r)
-        {
-            if (safe != nullptr && r >= 200 && r < 200 + fsp::kNumPresets) safe->loadPreset (r - 200);
-        });
+    NineHandsMenu::addHeader (m, menuLnf.f, NineHandsMenu::icoPreset, kAccent, "Presets", presetLine());
+    for (int i = 0; i < fsp::kNumPresets; ++i)
+        NineHandsMenu::addItem (m, 200 + i, String (i + 1) + ". " + niceName (fsp::kPresets[i].name), NineHandsMenu::icoDot, true, proc.currentPreset.load() == i);
+    m.addSeparator();
+    userPresets.add (m, proc.currentPreset.load());
+    const auto bar = (layout::presetRect * ((float) getHeight() / baseH)).toNearestInt();
+    m.showMenuAsync (NineHandsWindow::centredOn (m, menuLnf, localAreaToGlobal (bar)),
+        [safe = Component::SafePointer<FreezeShimmerEditor> (this)] (int r) { if (safe != nullptr) safe->handleMenuResult (r); });
 }
 
 void FreezeShimmerEditor::showMidiMap()
@@ -635,7 +631,7 @@ void FreezeShimmerEditor::mouseDown (const MouseEvent& e)
 {
     if (e.mods.isPopupMenu()) { showMainMenu(); return; }
     const auto p = e.position / ((float) getHeight() / baseH);
-    if (layout::presetRect.contains (p) && statusAlpha > 0.0f) { statusUntil = 0.0; learnLineUntil = 0.0; flashUntil = 0.0; }   // la ligne d'état ne bloque pas
+    if (layout::presetRect.contains (p)) { statusUntil = 0.0; learnLineUntil = 0.0; flashUntil = 0.0; }   // la ligne d'état ne bloque pas les clics
     switch (presetZoneAt (p))
     {
         case 1: stepPreset (-1); break;
@@ -661,6 +657,7 @@ void FreezeShimmerEditor::parameterChanged (const String& id, float v)
     lastValue.store (v);
     lastFromMidi.store (proc.lastMidiStamp.load() != lastMidiStampSeen);
     changeCounter.fetch_add (1);
+    if (idx != 102) editCounter.fetch_add (1);        // réglage du preset (tout sauf l'effet actif / coupé)
 }
 
 String FreezeShimmerEditor::buildStatusLine() const
@@ -689,12 +686,18 @@ void FreezeShimmerEditor::timerCallback()
     const int stamp = proc.lastMidiStamp.load();
     if (stamp != lastMidiStampSeen) { lastMidiStampSeen = stamp; midiFlashTicks = 24; }
     if (midiFlashTicks > 0) --midiFlashTicks; else lastFromMidi.store (false);
-    const int pr = proc.presetIndex.load();
-    if (pr != lastPresetSeen) { lastPresetSeen = pr; suppressUntil = now + 400.0; statusUntil = 0.0; lastIndex.store (104); lastValue.store ((float) pr); lastFromMidi.store (false); }
+    if (const int pc = proc.presetCounter.load(); pc != lastPresetCounter)       // preset chargé : son nom tout de suite
+    {
+        lastPresetCounter = pc;
+        changeSeen = changeCounter.load(); editSeen = editCounter.load();
+        statusUntil = learnLineUntil = 0.0; flashText.clear();
+        lastIndex.store (-1); lastFromMidi.store (false);
+    }
 
     // moteur logiciel : seulement si la fenêtre hôte a changé, ou au plus une fois par seconde
     if (getPeer() != lastPeer || now - lastRendererCheckMs > 1000.0) { lastRendererCheckMs = now; useSoftwareRenderer(); }
     hostLock.track (*this);
+    sizeKeeper.tick (*this, getHeight(), [this] { return sizeHeight (NineHandsWindow::openIndex (JucePlugin_Name, proc.uiSizeIdx.load(), numSizes)); }, [this] (int h) { setWindowHeight (h); });
 
     // caches : reconstruits ici seulement (jamais dans paint)
     if (resizeSettle > 0 && --resizeSettle == 0) rebuildCaches();
@@ -742,7 +745,7 @@ void FreezeShimmerEditor::timerCallback()
         }
         else if (lt >= 0)
         {
-            learnLine = "MIDI LEARN: move a control for " + String (FreezeShimmerProcessor::learnDef (lt).name);
+            learnLine = String (CharPointer_UTF8 ("MIDI LEARN  \xc2\xb7  ")) + String (FreezeShimmerProcessor::learnDef (lt).name);
             learnLineUntil = now + 200.0;
             statusUntil = jmax (statusUntil, now + 200.0);
         }
@@ -752,15 +755,12 @@ void FreezeShimmerEditor::timerCallback()
 
     // un réglage a bougé : la ligne d'état prend la place de la barre de presets (~2,5 s après le dernier mouvement)
     const int cc = changeCounter.load();
-    if (cc != changeSeen) { changeSeen = cc; if (now > suppressUntil) { statusUntil = now + 2500.0; flashText.clear(); } }
+    if (cc != changeSeen) { changeSeen = cc; statusUntil = now + 2500.0; flashText.clear(); }
+    if (const int ec = editCounter.load(); ec != editSeen) { editSeen = ec; proc.currentPreset.store (NineHandsPresets::editedIndex); }      // son nom reste affiché, suivi de « * »
     for (auto& k : knob) if (k->isMouseButtonDown()) { statusUntil = now + 2500.0; }
 
-    const float target = now < statusUntil ? 1.0f : 0.0f;
-    statusAlpha += (target - statusAlpha) * (target > statusAlpha ? 0.45f : 0.25f);   // ~120 ms à l'apparition, ~300 ms au retour
-    if (statusAlpha < 0.005f) statusAlpha = 0.0f;
-    if (statusAlpha > 0.995f) statusAlpha = 1.0f;
-
-    const String st = buildStatusLine(), pn = niceName (fsp::kPresets[jlimit (0, fsp::kNumPresets - 1, pr)].name);
+    const String st = buildStatusLine(), pn = presetLine();
+    statusAlpha = now < statusUntil && st.isNotEmpty() ? 1.0f : 0.0f;       // la ligne d'état remplace le nom du preset (sans fondu, jamais d'écran vide) ; les flèches restent
     const bool textChanged = st != lastStatusText || pn != lastPresetText;
     lastStatusText = st; lastPresetText = pn;
     if (std::abs (statusAlpha - drawnStatusAlpha) > 0.003f || textChanged || hoverZone != drawnHover || midiFlashTicks > 0)
@@ -770,36 +770,27 @@ void FreezeShimmerEditor::timerCallback()
     }
 }
 
-// pastille : barre de presets au repos ; la ligne d'état prend sa place en fondu croisé (même pastille, même police)
+// pastille : barre de presets au repos ; la ligne d'état remplace le nom entre les flèches (même pastille, même police)
 void FreezeShimmerEditor::drawPresetBar (Graphics& g)
 {
     const auto r = layout::presetRect;
-    const float a = statusAlpha, pa = 1.0f - a;
     const Font f (FontOptions (medFace).withHeight (layout::presetFont));
     const float aw = 34.0f;
     const bool midiFlash = midiFlashTicks > 0;
-    if (pa > 0.0f)
+    auto arrow = [&] (Rectangle<float> ar, bool left, bool hot)
     {
-        auto arrow = [&] (Rectangle<float> ar, bool left, bool hot)
-        {
-            Path p; const auto c = ar.getCentre(); const float sz = 5.5f;
-            if (left) p.addTriangle (c.x + sz * 0.6f, c.y - sz, c.x + sz * 0.6f, c.y + sz, c.x - sz * 0.8f, c.y);
-            else      p.addTriangle (c.x - sz * 0.6f, c.y - sz, c.x - sz * 0.6f, c.y + sz, c.x + sz * 0.8f, c.y);
-            g.setColour (Colour (150, 160, 172).interpolatedWith (Colours::white, hot ? 1.0f : 0.0f).withAlpha (pa));
-            g.fillPath (p);
-        };
-        arrow (r.withWidth (aw), true, hoverZone == 1);
-        arrow (r.withTrimmedLeft (r.getWidth() - aw), false, hoverZone == 3);
-        g.setFont (f);
-        g.setColour (kInk.withAlpha ((hoverZone == 2 ? 1.0f : 0.92f) * pa));
-        g.drawFittedText (lastPresetText, r.reduced (aw, 0.0f).toNearestInt(), Justification::centred, 1, 0.7f);
-    }
-    if (a > 0.0f)
-    {
-        g.setFont (f);
-        g.setColour ((midiFlash ? Colour (0xffa7f3a0) : kInk).withAlpha (a));
-        g.drawFittedText (lastStatusText.toUpperCase(), r.reduced (r.getHeight() * 0.5f, 0.0f).toNearestInt(), Justification::centred, 1, 0.6f);
-    }
+        Path p; const auto c = ar.getCentre(); const float sz = 5.5f;
+        if (left) p.addTriangle (c.x + sz * 0.6f, c.y - sz, c.x + sz * 0.6f, c.y + sz, c.x - sz * 0.8f, c.y);
+        else      p.addTriangle (c.x - sz * 0.6f, c.y - sz, c.x - sz * 0.6f, c.y + sz, c.x + sz * 0.8f, c.y);
+        g.setColour (Colour (150, 160, 172).interpolatedWith (Colours::white, hot ? 1.0f : 0.0f));
+        g.fillPath (p);
+    };
+    arrow (r.withWidth (aw), true, hoverZone == 1);
+    arrow (r.withTrimmedLeft (r.getWidth() - aw), false, hoverZone == 3);
+    g.setFont (f);
+    const bool status = statusAlpha > 0.0f;
+    g.setColour (status ? (midiFlash ? Colour (0xffa7f3a0) : kInk) : kInk.withAlpha (hoverZone == 2 ? 1.0f : 0.92f));
+    g.drawFittedText (status ? lastStatusText.toUpperCase() : lastPresetText, r.reduced (aw, 0.0f).toNearestInt(), Justification::centred, 1, 0.6f);
 }
 
 void FreezeShimmerEditor::paint (Graphics& g)

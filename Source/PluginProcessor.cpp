@@ -118,6 +118,21 @@ void FreezeShimmerProcessor::applyPreset (int index)
     setNormalised ("engage", 1.0f);
     releaseRequested.store (true);       // le thread audio coupera le freeze en cours
     presetIndex.store (index);
+    currentPreset.store (index);
+    presets.noteFactory (index);
+    presetCounter.fetch_add (1);
+}
+
+// presets du dossier : tous les réglages, sauf l'effet actif / coupé, le footswitch et le canal MIDI
+static const juce::StringArray presetSkip { "engage", "freeze", "midichan" };
+
+void FreezeShimmerProcessor::writePreset (juce::XmlElement& x) const { NineHandsPresets::writeParameters (*this, x, presetSkip); }
+
+void FreezeShimmerProcessor::readPreset (const juce::XmlElement& x)
+{
+    NineHandsPresets::readParameters (*this, x, presetSkip);
+    setNormalised ("engage", 1.0f);
+    releaseRequested.store (true);       // le thread audio coupera le freeze en cours
 }
 
 void FreezeShimmerProcessor::setCurrentProgram (int i) { applyPreset (i); }
@@ -330,9 +345,11 @@ void FreezeShimmerProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     auto state = apvts.copyState();
     state.setProperty ("uiPage", uiPage.load(), nullptr);
-    state.setProperty ("uiSize", uiSizeIdx.load(), nullptr);
+    for (auto* old : { "uiSize", "uiHeight" }) state.removeProperty (old, nullptr);
     state.setProperty ("midiFsMomentary", midiFsMomentary.load(), nullptr);
     state.setProperty ("preset", presetIndex.load(), nullptr);
+    state.setProperty ("currentPreset", currentPreset.load(), nullptr);
+    presets.store (state);
     for (int i = 0; i < kNumLearn; ++i)
         state.setProperty (juce::String ("cc_") + learnDef (i).id, ccMap[i].load(), nullptr);
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, dest);
@@ -345,17 +362,9 @@ void FreezeShimmerProcessor::setStateInformation (const void* data, int size)
         {
             auto vt = juce::ValueTree::fromXml (*xml);
             uiPage.store ((int) vt.getProperty ("uiPage", 0));
-            uiHeight.store (juce::jlimit (493, 1479, (int) vt.getProperty ("uiHeight", 493)));
-            uiHeight.store (0);   // NINEHANDS_SIZE_SESSION : la fenetre rouvre a la taille par defaut du plugin (taille de l'instance gardee pendant la session seulement)
-            {
-                int idx = -1;                       // ancien projet : sa hauteur si c'est une des trois tailles du menu
-                const int hs[3] = { 493, 719, 958 };
-                for (int i = 0; i < 3; ++i) if (vt.hasProperty ("uiHeight") && std::abs (uiHeight.load() - hs[i]) <= 2) idx = i;
-                uiSizeIdx.store (juce::jlimit (-1, 2, (int) vt.getProperty ("uiSize", idx)));
-                uiSizeIdx.store (-1);   // NINEHANDS_SIZE_SESSION : la fenetre rouvre a la taille par defaut du plugin (taille de l'instance gardee pendant la session seulement)
-            }
             midiFsMomentary.store ((bool) vt.getProperty ("midiFsMomentary", false));
             presetIndex.store (juce::jlimit (0, fsp::kNumPresets - 1, (int) vt.getProperty ("preset", 0)));
+            currentPreset.store (presets.restore (vt, (int) vt.getProperty ("currentPreset", presetIndex.load())));
             // assignations MIDI Learn (ancien projet sans ces propriétés : non assignées)
             // v1.3.1 : ancienne table d'usine intacte (CC 20-32, 102-106) = jamais modifiée : on la vide
             bool factory = true;
@@ -367,6 +376,7 @@ void FreezeShimmerProcessor::setStateInformation (const void* data, int size)
             for (int i = 0; i < kNumLearn; ++i)
                 ccMap[i].store (factory ? -1 : juce::jlimit (-1, 127, (int) vt.getProperty (juce::String ("cc_") + learnDef (i).id, -1)));
             apvts.replaceState (vt);
+            presetCounter.fetch_add (1);
         }
 }
 

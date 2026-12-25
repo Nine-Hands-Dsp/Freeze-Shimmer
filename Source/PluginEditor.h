@@ -4,7 +4,6 @@
 #include "Layout.h"
 #include "NHKnob.h"
 #include "NineHandsMenu.h"
-#include "NineHandsGlow.h"
 #include "NineHandsWindow.h"
 
 class FreezeShimmerEditor;
@@ -86,6 +85,7 @@ public:
     void cycleMode();
     void stepPreset (int delta);
     void loadPreset (int index);
+    juce::String presetLine() const;               // nom du preset, suivi de « * » s'il a été modifié
     void setWindowHeight (int h);
     static constexpr int numSizes = 3;             // 60 % (défaut d'origine) / 75 % / 100 %
     static int sizeHeight (int idx);
@@ -141,7 +141,8 @@ private:
     juce::Typeface::Ptr regFace, medFace, boldFace;
     NineHandsMenu::MenuLnf menuLnf;
     NineHandsWindow::HostLock hostLock;    // fenetre du DAW : jamais sous 60 %, jamais au-dela de 150 %
-    int userSlot = 0;                      // preset utilisateur charge (1..9), 0 = aucun
+    NineHandsWindow::SizeKeeper sizeKeeper;
+    NineHandsPresets::Menus userPresets { proc.presets, *this, [this] (const juce::String& s) { flash (s); } };
     std::unique_ptr<juce::Drawable> logo;
 
     std::unique_ptr<nh::Knob> knob[7];
@@ -149,14 +150,14 @@ private:
     FootSwitch footSwitch { *this };
     bool knob7Gliss = false;
     int glowPct = 100;
-    int lastMidiStampSeen = 0, lastPresetSeen = -1;
+    int lastMidiStampSeen = 0, lastPresetCounter = 0;
     int midiFlashTicks = 0;
     double learnLineUntil = 0.0;
 
-    // pastille unique : barre de presets au repos, ligne d'état dès qu'un réglage bouge (fondu croisé)
-    std::atomic<int> changeCounter { 0 };
-    int changeSeen = 0;
-    double statusUntil = 0.0, suppressUntil = 0.0, flashUntil = 0.0;
+    // pastille unique : barre de presets au repos, ligne d'état dès qu'un réglage bouge (les flèches restent)
+    std::atomic<int> changeCounter { 0 }, editCounter { 0 };
+    int changeSeen = 0, editSeen = 0;
+    double statusUntil = 0.0, flashUntil = 0.0;
     float statusAlpha = 0.0f, drawnStatusAlpha = -1.0f;
     juce::String flashText, lastStatusText, lastPresetText;
     int hoverZone = 0, drawnHover = -1;
