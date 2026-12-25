@@ -115,10 +115,8 @@ private:
     void showMidiMap();
     void addLearnSection (juce::PopupMenu&, const juce::String& header, int learnA, int learnB = -1, int ico = NineHandsMenu::icoKnob);
     void addMidiLearnSubMenu (juce::PopupMenu&);
-    void addSizeItems (juce::PopupMenu&);
     void addGlowItems (juce::PopupMenu&);
     bool handleLearnResult (int r);
-    bool handleSizeResult (int r);
     bool handleGlowResult (int r);
     void flash (const juce::String& s);
     juce::String buildStatusLine() const;

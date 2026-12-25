@@ -263,10 +263,8 @@ FreezeShimmerEditor::FreezeShimmerEditor (FreezeShimmerProcessor& p)
     getConstrainer()->setFixedAspectRatio (aspect);
     hostLock.setLimits (roundToInt ((double) defaultH * aspect), defaultH, roundToInt ((double) maxH * aspect), maxH);
     setOpaque (true);                      // anti-gel : l'hôte ne redessine jamais ce qui est derrière la fenêtre
-    // taille mémorisée dans le projet pour cette instance si elle existe (>= taille par défaut), sinon celle choisie dans
-    // le menu « Default size (new windows) »
-    const int h0 = sizeHeight (NineHandsWindow::openIndex (JucePlugin_Name, proc.uiSizeIdx.load(), numSizes));   // taille du projet, sinon taille par defaut
-    setSize (roundToInt ((double) h0 * aspect), h0);
+    // taille de la fenêtre : celle choisie pour elle (enregistrée avec le projet), sinon la taille par défaut
+    sizeKeeper.open (*this, WigaWindowSize::file (JucePlugin_Name), proc.ownSize, { { 60, sizeHeight (0) }, { 75, sizeHeight (1) }, { 100, sizeHeight (2) } }, maxH, [this] (int h) { setWindowHeight (h); });
     rebuildCaches();
     lastPresetCounter = proc.presetCounter.load();
     lastPresetText = presetLine();
@@ -379,31 +377,6 @@ void FreezeShimmerEditor::flash (const String& s)
 
 //==============================================================================
 // Menus (design d'Octopus, ouverts là où on clique)
-void FreezeShimmerEditor::addSizeItems (PopupMenu& sizes)
-{
-    const char* names[numSizes] = { "60 %", "75 %", "100 %" };
-    const int def = WigaWindowSize::defaultIndex (JucePlugin_Name, numSizes);
-    const int curH = getHeight();
-    PopupMenu defSizes;
-    for (int i = 0; i < numSizes; ++i)
-    {
-        sizes.addItem (301 + i, String (names[i]) + (i == def ? "  (Default)" : ""), true, std::abs (curH - sizeHeight (i)) <= 8);
-        defSizes.addItem (320 + i, names[i], true, i == def);
-    }
-    sizes.addSeparator();
-    sizes.addSubMenu ("Default Size", defSizes);
-}
-
-bool FreezeShimmerEditor::handleSizeResult (int r)
-{
-    int inst = proc.uiSizeIdx.load();
-    const int sz = NineHandsWindow::handleSize (r, JucePlugin_Name, numSizes, inst);
-    if (sz < 0) return false;
-    proc.uiSizeIdx = inst;
-    setWindowHeight (sizeHeight (sz));
-    return true;
-}
-
 // Glow : intensité du halo des lumières (25 / 50 / 75 / 100 %), commune à toutes les fenêtres du plugin
 void FreezeShimmerEditor::addGlowItems (PopupMenu& m)
 {
@@ -526,9 +499,7 @@ PopupMenu FreezeShimmerEditor::buildContextMenu (int learnIdx)
     m.addSubMenu ("MIDI", midi);
     m.addSeparator();
 
-    const char* names[numSizes] = { "60 %", "75 %", "100 %" };
-    const int heights[numSizes] = { sizeHeight (0), sizeHeight (1), sizeHeight (2) };
-    m.addSubMenu ("Plugin Size", NineHandsWindow::sizeMenu (JucePlugin_Name, numSizes, names, heights, getHeight()));
+    m.addSubMenu ("Plugin Size", sizeKeeper.menu());
     m.addSubMenu ("Glow Intensity", NineHandsWindow::glowMenu (glowPct));
     return m;
 }
@@ -536,7 +507,7 @@ PopupMenu FreezeShimmerEditor::buildContextMenu (int learnIdx)
 void FreezeShimmerEditor::handleMenuResult (int r)
 {
     if (r == 0 || r == 9001 || userPresets.handle (r)) return;
-    if (handleLearnResult (r) || handleGlowResult (r) || handleSizeResult (r)) return;
+    if (handleLearnResult (r) || handleGlowResult (r) || sizeKeeper.handle (r)) return;
     if (r == NineHandsWindow::idLatch || r == NineHandsWindow::idMomentary) proc.midiFsMomentary = r == NineHandsWindow::idMomentary;
     else if (r >= 1 && r <= 3)   setChoice ("scene", r - 1);
     else if (r >= 11 && r <= 13) setChoice ("fmode", r - 11);
@@ -697,7 +668,7 @@ void FreezeShimmerEditor::timerCallback()
     // moteur logiciel : seulement si la fenêtre hôte a changé, ou au plus une fois par seconde
     if (getPeer() != lastPeer || now - lastRendererCheckMs > 1000.0) { lastRendererCheckMs = now; useSoftwareRenderer(); }
     hostLock.track (*this);
-    sizeKeeper.tick (*this, getHeight(), [this] { return sizeHeight (NineHandsWindow::openIndex (JucePlugin_Name, proc.uiSizeIdx.load(), numSizes)); }, [this] (int h) { setWindowHeight (h); });
+    sizeKeeper.tick();
 
     // caches : reconstruits ici seulement (jamais dans paint)
     if (resizeSettle > 0 && --resizeSettle == 0) rebuildCaches();

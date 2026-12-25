@@ -6,6 +6,7 @@
 #include "dsp/FreezeEngine.h"
 #include <array>
 #include "NineHandsPresets.h"
+#include "NineHandsSize.h"
 
 class FreezeShimmerProcessor : public juce::AudioProcessor,
                                private juce::Timer
@@ -57,7 +58,7 @@ public:
 
     // page (A = primaire / B = secondaire "bleue") : purement visuel, conservé avec l'état
     std::atomic<int> uiPage { 0 };
-    std::atomic<int> uiSizeIdx { -1 };      // taille choisie au menu de cette instance (0..2), -1 = taille par defaut choisie
+    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, enregistrée avec le projet
     std::atomic<bool> midiFsMomentary { false };   // ENGAGE par CC : false = latching (127 on / 0 off), true = bascule a chaque appui
     int prevEngageCC = 0;
     std::atomic<int> presetIndex { 0 };           // dernier preset d'usine (programme vu par l'hôte)
