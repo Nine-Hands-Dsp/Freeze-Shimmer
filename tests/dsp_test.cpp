@@ -11,6 +11,7 @@
 #include <string>
 #include "ShimmerEngine.h"
 #include "FreezeEngine.h"
+#include "PVShifter.h"
 
 static void writeWav (const char* path, const std::vector<float>& l, const std::vector<float>& r, int sr)
 {
@@ -256,6 +257,24 @@ int main (int argc, char** argv)
         const float gain = 10.0f * std::log10 (bandEnergy (rb, 440.0f) / std::max (1e-12f, bandEnergy (ra, 440.0f)));
         printf ("  octave +12 (440 Hz) : shimmer vs plate = %+.1f dB\n", gain);
         check (gain > 4.0f, "VOICE : l'octave supérieure apparaît nettement (shimmer vs plate)");
+    }
+
+    // ---------- 5. SHIMMER : octave stable en amplitude sur une note tenue (pas de creux d'interférence) ----------
+    {
+        float worst = 0.0f;
+        for (float f : { 110.0f, 220.0f, 330.0f, 440.0f, 1000.0f })
+        {
+            fs::PVShifter s; s.prepare (sr); s.setRatio (2.0f);
+            std::vector<float> y;
+            for (int i = 0; i < sr * 2; ++i) y.push_back (s.process (0.5f * std::sin (fs::kTwoPi * f * (float) i / (float) sr)));
+            double mn = 1e9, mx = 0;
+            for (int w = sr / 2; w + 240 < (int) y.size(); w += 240)
+            { double e = 0; for (int i = 0; i < 240; ++i) e += y[(size_t) (w + i)] * y[(size_t) (w + i)]; e = std::sqrt (e / 240); mn = std::min (mn, e); mx = std::max (mx, e); }
+            worst = std::max (worst, (float) (20.0 * std::log10 (mx / std::max (mn, 1e-9))));
+            check (std::abs (domFreq (y, 40000, sr) - 2.0f * f) < 6.0f, "octave : hauteur exacte (x2)");
+        }
+        printf ("  octave : variation d'amplitude maximale %.1f dB\n", worst);
+        check (worst < 4.0f, "octave : amplitude stable sur une note tenue (< 4 dB de variation)");
     }
     printf (fails ? "\n%d ECHEC(S)\n" : "\nTOUT EST OK\n", fails);
     return fails ? 1 : 0;

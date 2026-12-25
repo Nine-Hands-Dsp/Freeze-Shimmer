@@ -6,6 +6,7 @@
 #include "Util.h"
 #include "Reverb.h"
 #include "PitchShifter.h"
+#include "PVShifter.h"
 
 namespace fs
 {
@@ -28,20 +29,18 @@ public:
         {
             dl[c].prepare (maxDelay);
             gl[c][0].prepare (maxDelay);
-            for (int k = 0; k < 3; ++k)
-            {
-                shifter[c][k].prepare (sr, 70.0f);
-                shifter[c][k].setPhaseOffset (0.31f * (float) k + 0.5f * (float) c);
-            }
-            glitchShift[c].prepare (sr, 40.0f);
+            octShift[c][0].prepare (sr); octShift[c][1].prepare (sr);
+            detShift[c].prepare (sr, 70.0f);
+            detShift[c].setPhaseOffset (0.5f + 0.5f * (float) c);
+            glitchShift[c].prepare (sr);
             glitchShift[c].setRatio (2.0f);
             fbLp[c].reset(); toneLp[c].reset(); toneHp[c].reset(); delLp[c].reset();
             fbShimmer[c] = 0.0f;
             tremPhase[c] = 0.25f * (float) c;
         }
-        shifter[0][0].setRatio (2.0f); shifter[1][0].setRatio (2.0f);
-        shifter[0][1].setRatio (2.0f * 1.0035f); shifter[1][1].setRatio (2.0f * 0.9965f);
-        shifter[0][2].setRatio (1.0f * 1.0045f); shifter[1][2].setRatio (1.0f * 0.9955f);
+        octShift[0][0].setRatio (2.0f); octShift[1][0].setRatio (2.0f);
+        octShift[0][1].setRatio (2.0f * 1.0035f); octShift[1][1].setRatio (2.0f * 0.9965f);
+        detShift[0].setRatio (1.0f * 1.0045f); detShift[1].setRatio (1.0f * 0.9955f);
         cT = onePoleCoef (sr, 0.04f);
         a1 = onePoleCoef (sr, 0.1f);
         rng = Rng (0x9e3779b9u);
@@ -58,7 +57,7 @@ public:
         for (int c = 0; c < 2; ++c)
         {
             dl[c].clear(); gl[c][0].clear();
-            for (int k = 0; k < 3; ++k) shifter[c][k].reset();
+            octShift[c][0].reset(); octShift[c][1].reset(); detShift[c].reset();
             glitchShift[c].reset();
             fbLp[c].reset(); toneLp[c].reset(); toneHp[c].reset(); delLp[c].reset();
             fbShimmer[c] = 0.0f;
@@ -90,16 +89,16 @@ public:
         const float v = p.voice;
         if (p.scene == 2)
         {
-            shimAmt = 0.0f; strAmt = 0.0f;
+            tShim = 0.0f; tStr = 0.0f;
         }
         else
         {
-            shimAmt = v < 0.5f ? (v / 0.5f) * 0.55f : lerpf (0.55f, 0.35f, (v - 0.5f) * 2.0f);
-            strAmt  = clampf ((v - 0.5f) * 2.0f, 0.0f, 1.0f);
+            tShim = v < 0.5f ? (v / 0.5f) * 0.55f : lerpf (0.55f, 0.35f, (v - 0.5f) * 2.0f);
+            tStr  = clampf ((v - 0.5f) * 2.0f, 0.0f, 1.0f);
         }
-        if (p.scene == 1 && v > 0.5f) strAmt = clampf ((v - 0.5f) * 2.0f, 0.0f, 1.0f) * 0.8f;
+        if (p.scene == 1 && v > 0.5f) tStr = clampf ((v - 0.5f) * 2.0f, 0.0f, 1.0f) * 0.8f;
         // le gain de boucle diminue quand le decay s'allonge (sinon auto-oscillation)
-        loopGain = inf ? 0.07f : clampf (0.36f / std::sqrt (std::max (0.4f, rt) * 0.5f), 0.08f, 0.36f);
+        tLoop = inf ? 0.07f : clampf (0.36f / std::sqrt (std::max (0.4f, rt) * 0.5f), 0.08f, 0.36f);
     }
 
     // traite un bloc stéréo : écrit UNIQUEMENT la partie wet (déjà dosée par RVB MIX / TONE)
@@ -109,6 +108,8 @@ public:
         for (int i = 0; i < n; ++i)
         {
             sRvb += a1 * (p.rvbMix - sRvb);
+            // VOICE / TIME lissés : pas de craquement quand on automatise le potard
+            shimAmt += a1 * (tShim - shimAmt); strAmt += a1 * (tStr - strAmt); loopGain += a1 * (tLoop - loopGain);
             curDelay += cT * (delayTarget - curDelay);
             lfoD += lfoInc; if (lfoD >= 1.0f) lfoD -= 1.0f;
 
@@ -159,20 +160,20 @@ public:
                 if (!etherdust)
                 {
                     const float revOut = fbShimmer[c];
-                    float oct = shifter[c][0].process (revOut);
+                    float oct = octShift[c][0].process (revOut);
                     float stringsAcc = 0.0f;
                     if (strAmt > 0.001f)
                     {
                         tremPhase[c] += 0.31f / (float) sr; if (tremPhase[c] >= 1.0f) tremPhase[c] -= 1.0f;
                         const float trem = 0.75f + 0.25f * std::sin (kTwoPi * tremPhase[c]);
-                        const float s1 = shifter[c][1].process (revOut);
-                        const float s2 = shifter[c][2].process (revOut);
+                        const float s1 = octShift[c][1].process (revOut);
+                        const float s2 = detShift[c].process (revOut);
                         stringsAcc = (s1 * 0.8f + s2 * 0.9f) * trem;
                     }
                     else
                     {   // garde les shifters "chauds" pour éviter les clics à l'activation
-                        shifter[c][1].process (revOut);
-                        shifter[c][2].process (revOut);
+                        octShift[c][1].process (revOut);
+                        detShift[c].process (revOut);
                     }
                     octOut[c] = oct * shimAmt * (1.0f - 0.35f * strAmt);
                     strOut[c] = stringsAcc * strAmt;
@@ -232,14 +233,15 @@ private:
     ShimmerParams p;
     Reverb rev;
     DelayLine dl[2], gl[2][1];
-    PitchShifter shifter[2][3], glitchShift[2];
+    PVShifter octShift[2][2], glitchShift[2];
+    PitchShifter detShift[2];
     OnePole fbLp[2], delLp[2];
     Biquad toneLp[2], toneHp[2];
     float fbShimmer[2] {}, lastD[2] {}, tremPhase[2] {};
     float cT = 0.001f, a1 = 0.001f, sRvb = 0.7f, sBlend = 0.5f;
     float fbLpCoef = 0.5f, delLpCoef = 0.3f;
     float delayTarget = 0.0f, curDelay = 0.0f, lfoD = 0.0f, lfoInc = 0.0f, modDepthSamp = 0.0f;
-    float shimAmt = 0.5f, strAmt = 0.0f, loopGain = 0.3f;
+    float shimAmt = 0.5f, strAmt = 0.0f, loopGain = 0.3f, tShim = 0.5f, tStr = 0.0f, tLoop = 0.3f;
     // glitch
     Rng rng;
     int glitchSamples = 0, glitchActive = 0;

@@ -100,6 +100,7 @@ void FreezeShimmerProcessor::prepareToPlay (double sr, int block)
     bypassMix = pEngage->load() > 0.5f ? 1.0f : 0.0f;
     lastFreezeParam = false;
     sustainDown = false;
+    levelsInit = false;
 }
 
 void FreezeShimmerProcessor::setNormalised (const char* id, float v01)
@@ -280,10 +281,12 @@ void FreezeShimmerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     const bool engaged = engageNow() > 0.5f;   // tient compte d'un engage encore en file (même bloc)
     if (! engaged && bypassMix > 0.5f) freeze.releaseAll();   // le freeze s'arrête au bypass (comme la pédale)
 
-    const float dryLvl = readP (pDry), fxLvl = readP (pEffect);
+    const float dryT = readP (pDry), fxT = readP (pEffect);
     const float b = juce::jlimit (0.0f, 1.0f, sp.blend);
-    const float dB = std::cos (b * juce::MathConstants<float>::halfPi);
-    const float wB = std::sin (b * juce::MathConstants<float>::halfPi) * 1.1f;
+    const float dBT = std::cos (b * juce::MathConstants<float>::halfPi);
+    const float wBT = std::sin (b * juce::MathConstants<float>::halfPi) * 1.1f;
+    if (! levelsInit) { sDry = dryT; sFx = fxT; sdB = dBT; swB = wBT; levelsInit = true; }
+    const float lvCoef = 1.0f - std::exp (-1.0f / (0.015f * (float) sampleRateHz));   // lissage 15 ms : pas de craquement en automation
     const float bpCoef = 1.0f - std::exp (-1.0f / (0.012f * (float) sampleRateHz));
     const float target = engaged ? 1.0f : 0.0f;
 
@@ -292,7 +295,8 @@ void FreezeShimmerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     const float* inRp = (numIn > 1) ? buffer.getReadPointer (1) : nullptr;
 
     float peakOut = 0.0f;
-    std::array<float, (size_t) kChunk> xl, xr, sL, sR, envG;
+    bool badSample = false;
+    std::array<float, (size_t) kChunk> xl, xr, sL, sR, envG, dryS, fxS, wBS;
 
     for (int start = 0; start < numSamples; start += kChunk)
     {
@@ -315,9 +319,12 @@ void FreezeShimmerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         // étage shimmer : BLEND dry/wet
         for (int i = 0; i < n; ++i)
         {
+            sDry += lvCoef * (dryT - sDry); sFx += lvCoef * (fxT - sFx);
+            sdB += lvCoef * (dBT - sdB);    swB += lvCoef * (wBT - swB);
+            dryS[(size_t) i] = sDry; fxS[(size_t) i] = sFx; wBS[(size_t) i] = swB;
             envG[(size_t) i] = frL[(size_t) i];
-            sL[(size_t) i] = shL[(size_t) i] * dB + wetL[(size_t) i] * wB;
-            sR[(size_t) i] = shR[(size_t) i] * dB + wetR[(size_t) i] * wB;
+            sL[(size_t) i] = shL[(size_t) i] * sdB + wetL[(size_t) i] * swB;
+            sR[(size_t) i] = shR[(size_t) i] * sdB + wetR[(size_t) i] * swB;
         }
         // étage freeze : capture le signal post-shimmer
         freeze.process (sL.data(), sR.data(), frL.data(), frR.data(), n);
@@ -325,16 +332,20 @@ void FreezeShimmerProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         for (int i = 0; i < n; ++i)
         {
             const float g = envG[(size_t) i];
+            const float dryLvl = dryS[(size_t) i], fxLvl = fxS[(size_t) i], wB = wBS[(size_t) i];
             float oL = g * (dryLvl * sL[(size_t) i]) + (1.0f - g) * (xl[(size_t) i] + wetL[(size_t) i] * wB) + fxLvl * frL[(size_t) i];
             float oR = g * (dryLvl * sR[(size_t) i]) + (1.0f - g) * (xr[(size_t) i] + wetR[(size_t) i] * wB) + fxLvl * frR[(size_t) i];
             oL = fs::softClip (oL);
             oR = fs::softClip (oR);
+            // garde-fou : une valeur invalide (NaN / infini) ne doit jamais atteindre la sortie
+            if (! std::isfinite (oL) || ! std::isfinite (oR)) { oL = oR = 0.0f; badSample = true; }
             if (chR) { l[i] = oL; chR[start + i] = oR; }
             else     { l[i] = 0.5f * (oL + oR); }
             peakOut = juce::jmax (peakOut, std::abs (oL), std::abs (oR));
         }
     }
 
+    if (badSample) { shimmer.reset(); freeze.reset(); badSample = false; }   // repart d'un état sain
     frozenState.store (freeze.isFrozen());
     outputLevel.store (peakOut);
 }

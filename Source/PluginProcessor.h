@@ -112,6 +112,8 @@ private:
 
     std::vector<float> wetL, wetR, shL, shR, frL, frR;
     float bypassMix = 1.0f;
+    float sDry = 0.8f, sFx = 0.7f, sdB = 1.0f, swB = 0.0f;   // niveaux lissés (DRY, EFFECT, BLEND)
+    bool levelsInit = false;
     bool lastFreezeParam = false;
     bool sustainDown = false;
     double sampleRateHz = 48000.0;
