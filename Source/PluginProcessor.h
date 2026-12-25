@@ -58,7 +58,7 @@ public:
 
     // page (A = primaire / B = secondaire "bleue") : purement visuel, conservé avec l'état
     std::atomic<int> uiPage { 0 };
-    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, enregistrée avec le projet
+    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, le temps de la session
     std::atomic<bool> midiFsMomentary { false };   // ENGAGE par CC : false = latching (127 on / 0 off), true = bascule a chaque appui
     int prevEngageCC = 0;
     std::atomic<int> presetIndex { 0 };           // dernier preset d'usine (programme vu par l'hôte)

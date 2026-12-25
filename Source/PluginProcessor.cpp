@@ -363,7 +363,7 @@ void FreezeShimmerProcessor::getStateInformation (juce::MemoryBlock& dest)
     presets.store (state);
     for (int i = 0; i < kNumLearn; ++i)
         state.setProperty (juce::String ("cc_") + learnDef (i).id, ccMap[i].load(), nullptr);
-    if (auto xml = state.createXml()) { ownSize.save (*xml); copyXmlToBinary (*xml, dest); }
+    if (auto xml = state.createXml()) copyXmlToBinary (*xml, dest);
 }
 
 void FreezeShimmerProcessor::setStateInformation (const void* data, int size)
@@ -371,7 +371,6 @@ void FreezeShimmerProcessor::setStateInformation (const void* data, int size)
     if (auto xml = getXmlFromBinary (data, size))
         if (xml->hasTagName (apvts.state.getType()))
         {
-            ownSize.load (*xml);
             auto vt = juce::ValueTree::fromXml (*xml);
             uiPage.store ((int) vt.getProperty ("uiPage", 0));
             midiFsMomentary.store ((bool) vt.getProperty ("midiFsMomentary", false));

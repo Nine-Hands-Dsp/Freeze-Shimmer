@@ -263,7 +263,7 @@ FreezeShimmerEditor::FreezeShimmerEditor (FreezeShimmerProcessor& p)
     getConstrainer()->setFixedAspectRatio (aspect);
     hostLock.setLimits (roundToInt ((double) defaultH * aspect), defaultH, roundToInt ((double) maxH * aspect), maxH);
     setOpaque (true);                      // anti-gel : l'hôte ne redessine jamais ce qui est derrière la fenêtre
-    // taille de la fenêtre : celle choisie pour elle (enregistrée avec le projet), sinon la taille par défaut
+    // taille de la fenêtre : celle choisie pour elle (le temps de la session), sinon la taille par défaut
     sizeKeeper.open (*this, WigaWindowSize::file (JucePlugin_Name), proc.ownSize, { { 60, sizeHeight (0) }, { 75, sizeHeight (1) }, { 100, sizeHeight (2) } }, maxH, [this] (int h) { setWindowHeight (h); });
     rebuildCaches();
     lastPresetCounter = proc.presetCounter.load();
